@@ -1,31 +1,46 @@
-const errorHandler = (err, req, res, next) => {
-  console.error('[WORKLX Error]', err);
-
-  let statusCode = res.statusCode === 200 ? 500 : res.statusCode;
-  let message = err.message || 'Internal Server Error';
-
-  // Mongoose bad ObjectId
-  if (err.name === 'CastError') {
-    message = 'Resource not found (Invalid ID format)';
-    statusCode = 404;
+const errorHandler = (err, _req, res, _next) => {
+  if (process.env.NODE_ENV !== 'test') {
+    console.error('[WORKLX ERROR]', err.name, err.message);
   }
 
-  // Mongoose duplicate key
-  if (err.code === 11000) {
-    message = 'Duplicate field value entered (Email or phone already exists)';
-    statusCode = 400;
+  // Multer errors
+  if (err.name === 'MulterError') {
+    return res.status(400).json({
+      success: false,
+      message: err.code === 'LIMIT_FILE_SIZE' ? 'Uploaded file is too large (max 5 MB).' : err.message,
+    });
   }
 
-  // Mongoose validation error
-  if (err.name === 'ValidationError') {
-    message = Object.values(err.errors).map((val) => val.message).join(', ');
-    statusCode = 400;
+  // Sequelize validation / unique constraint errors
+  if (err.name === 'SequelizeUniqueConstraintError') {
+    const field = err.errors?.[0]?.path || 'field';
+    return res.status(409).json({
+      success: false,
+      message: `A record with this ${field.replace('_', ' ')} already exists.`,
+    });
   }
 
+  if (err.name === 'SequelizeValidationError') {
+    return res.status(400).json({
+      success: false,
+      message: err.errors?.[0]?.message || 'Validation error.',
+      errors: err.errors?.map((e) => ({ field: e.path, message: e.message })),
+    });
+  }
+
+  if (err.name === 'SequelizeForeignKeyConstraintError') {
+    return res.status(400).json({
+      success: false,
+      message: 'Referenced resource does not exist or is currently in use.',
+    });
+  }
+
+  const statusCode = err.statusCode || err.status || 500;
   res.status(statusCode).json({
     success: false,
-    message,
-    stack: process.env.NODE_ENV === 'production' ? null : err.stack,
+    message: statusCode >= 500 && process.env.NODE_ENV === 'production'
+      ? 'Internal server error. Please try again later.'
+      : err.message || 'Server error',
   });
 };
 

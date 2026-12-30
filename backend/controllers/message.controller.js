@@ -1,104 +1,207 @@
-const { getDBStatus } = require('../config/db');
-const Message = require('../models/Message');
-const User = require('../models/User');
-const { mockStore } = require('../config/seed');
+const { Op } = require('sequelize');
+const { Conversation, Message, Booking, User } = require('../models');
+const { notify, getIO } = require('../services/notification.service');
+const { isUserOnline } = require('../sockets');
+const { sanitizeText, asyncHandler } = require('../utils/helpers');
 
-// @desc    Get conversation history between logged-in user and another user
-// @route   GET /api/messages/:otherUserId
-exports.getConversation = async (req, res) => {
-  try {
-    const { otherUserId } = req.params;
-    const currentUserId = req.user._id;
-    const dbStatus = getDBStatus();
+const isParticipant = (conv, user) =>
+  user.role === 'admin' || conv.seeker_id === user.id || conv.worker_user_id === user.id;
 
-    if (dbStatus.connected) {
-      const messages = await Message.find({
-        $or: [
-          { senderId: currentUserId, receiverId: otherUserId },
-          { senderId: otherUserId, receiverId: currentUserId },
-        ],
-      })
-        .populate('senderId', 'name profileImage role')
-        .populate('receiverId', 'name profileImage role')
-        .sort({ createdAt: 1 });
+// GET /api/messages/conversations
+const listConversations = asyncHandler(async (req, res) => {
+  const where =
+    req.user.role === 'admin'
+      ? {}
+      : {
+          [Op.or]: [{ seeker_id: req.user.id }, { worker_user_id: req.user.id }],
+        };
 
-      return res.json({ success: true, count: messages.length, messages });
-    } else {
-      const messages = mockStore.messages
-        .filter(
-          (m) =>
-            (m.senderId === currentUserId && m.receiverId === otherUserId) ||
-            (m.senderId === otherUserId && m.receiverId === currentUserId)
-        )
-        .map((m) => {
-          const sender = typeof m.senderId === 'object' ? m.senderId : mockStore.users.find((u) => u._id === m.senderId);
-          const receiver = typeof m.receiverId === 'object' ? m.receiverId : mockStore.users.find((u) => u._id === m.receiverId);
-          return {
-            ...m,
-            senderId: sender || { name: 'User' },
-            receiverId: receiver || { name: 'User' },
-          };
-        });
+  const convs = await Conversation.findAll({
+    where,
+    include: [
+      { model: User, as: 'seeker', attributes: ['id', 'full_name', 'avatar_url', 'role', 'city'] },
+      { model: User, as: 'workerUser', attributes: ['id', 'full_name', 'avatar_url', 'role', 'city'] },
+      { model: Booking, as: 'booking', attributes: ['id', 'booking_code', 'service_title', 'status', 'booking_date'] },
+    ],
+    order: [['last_message_at', 'DESC'], ['updated_at', 'DESC']],
+  });
 
-      return res.json({ success: true, count: messages.length, messages });
-    }
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// @desc    Send a message
-// @route   POST /api/messages
-exports.sendMessage = async (req, res) => {
-  try {
-    const { receiverId, bookingId, message } = req.body;
-
-    if (!receiverId || !message) {
-      return res.status(400).json({ success: false, message: 'Please provide receiver and message content' });
-    }
-
-    const dbStatus = getDBStatus();
-
-    if (dbStatus.connected) {
-      const newMsg = await Message.create({
-        senderId: req.user._id,
-        receiverId,
-        bookingId: bookingId || null,
-        message,
-        read: false,
+  const enriched = await Promise.all(
+    convs.map(async (c) => {
+      const unreadCount = await Message.count({
+        where: { conversation_id: c.id, receiver_id: req.user.id, is_read: false },
       });
-
-      const populated = await Message.findById(newMsg._id)
-        .populate('senderId', 'name profileImage role')
-        .populate('receiverId', 'name profileImage role');
-
-      return res.status(201).json({ success: true, message: populated });
-    } else {
-      const newMsg = {
-        _id: `msg_${Date.now()}`,
-        senderId: req.user._id,
-        receiverId,
-        bookingId: bookingId || null,
-        message,
-        read: false,
-        createdAt: new Date(),
+      const json = c.toJSON();
+      const otherUser = req.user.id === c.seeker_id ? json.workerUser : json.seeker;
+      return {
+        ...json,
+        unreadCount,
+        otherUser: otherUser ? { ...otherUser, online: isUserOnline(otherUser.id) } : null,
       };
+    })
+  );
 
-      mockStore.messages.push(newMsg);
+  res.json({ success: true, conversations: enriched });
+});
 
-      const sender = mockStore.users.find((u) => u._id === req.user._id);
-      const receiver = mockStore.users.find((u) => u._id === receiverId);
+// POST /api/messages/conversations (Get or create conversation for a booking)
+const createOrGetConversation = asyncHandler(async (req, res) => {
+  const { booking_id } = req.body;
+  if (!booking_id) {
+    return res.status(400).json({ success: false, message: 'booking_id is required.' });
+  }
+  const booking = await Booking.findByPk(booking_id);
+  if (!booking) return res.status(404).json({ success: false, message: 'Booking not found.' });
 
-      return res.status(201).json({
-        success: true,
-        message: {
-          ...newMsg,
-          senderId: sender || { name: 'Sender' },
-          receiverId: receiver || { name: 'Receiver' },
-        },
+  if (
+    req.user.role !== 'admin' &&
+    booking.seeker_id !== req.user.id &&
+    booking.worker_user_id !== req.user.id
+  ) {
+    return res.status(403).json({ success: false, message: 'Only booking participants can open this conversation.' });
+  }
+
+  const [conversation] = await Conversation.findOrCreate({
+    where: { booking_id: booking.id },
+    defaults: {
+      seeker_id: booking.seeker_id,
+      worker_user_id: booking.worker_user_id,
+      last_message_at: new Date(),
+      last_message_preview: `Booking ${booking.booking_code}`,
+    },
+  });
+
+  res.json({ success: true, conversation });
+});
+
+// GET /api/messages/:conversationId
+const getMessages = asyncHandler(async (req, res) => {
+  const conv = await Conversation.findByPk(req.params.conversationId, {
+    include: [
+      { model: User, as: 'seeker', attributes: ['id', 'full_name', 'avatar_url', 'role'] },
+      { model: User, as: 'workerUser', attributes: ['id', 'full_name', 'avatar_url', 'role'] },
+      { model: Booking, as: 'booking', attributes: ['id', 'booking_code', 'service_title', 'status', 'booking_date'] },
+    ],
+  });
+  if (!conv) return res.status(404).json({ success: false, message: 'Conversation not found.' });
+  if (!isParticipant(conv, req.user)) {
+    return res.status(403).json({ success: false, message: 'Access denied. Only booking participants may view this conversation.' });
+  }
+
+  const messages = await Message.findAll({
+    where: { conversation_id: conv.id },
+    include: [{ model: User, as: 'sender', attributes: ['id', 'full_name', 'avatar_url', 'role'] }],
+    order: [['created_at', 'ASC']],
+  });
+
+  // Mark incoming messages as read automatically
+  const [updatedCount] = await Message.update(
+    { is_read: true, read_at: new Date() },
+    { where: { conversation_id: conv.id, receiver_id: req.user.id, is_read: false } }
+  );
+
+  if (updatedCount > 0) {
+    const io = getIO();
+    if (io) {
+      io.to(`conversation_${conv.id}`).emit('messages_read', {
+        conversationId: conv.id,
+        readBy: req.user.id,
+        readAt: new Date().toISOString(),
       });
     }
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
   }
+
+  const otherUser =
+    req.user.id === conv.seeker_id ? conv.workerUser?.toJSON() : conv.seeker?.toJSON();
+
+  res.json({
+    success: true,
+    conversation: {
+      ...conv.toJSON(),
+      otherUser: otherUser ? { ...otherUser, online: isUserOnline(otherUser.id) } : null,
+    },
+    messages,
+  });
+});
+
+// POST /api/messages
+const sendMessage = asyncHandler(async (req, res) => {
+  const { conversation_id, body, message_type } = req.body;
+  const text = sanitizeText(body || '');
+  if (!text) return res.status(400).json({ success: false, message: 'Message body cannot be empty.' });
+
+  const conv = await Conversation.findByPk(conversation_id);
+  if (!conv) return res.status(404).json({ success: false, message: 'Conversation not found.' });
+  if (!isParticipant(conv, req.user)) {
+    return res.status(403).json({ success: false, message: 'Only booking participants may send messages here.' });
+  }
+
+  const receiverId = req.user.id === conv.seeker_id ? conv.worker_user_id : conv.seeker_id;
+
+  const message = await Message.create({
+    conversation_id: conv.id,
+    sender_id: req.user.id,
+    receiver_id: receiverId,
+    body: text,
+    message_type: ['text', 'quick_reply'].includes(message_type) ? message_type : 'text',
+    is_read: false,
+  });
+
+  await conv.update({
+    last_message_at: new Date(),
+    last_message_preview: text.slice(0, 120),
+  });
+
+  const payload = {
+    ...message.toJSON(),
+    sender: {
+      id: req.user.id,
+      full_name: req.user.full_name,
+      avatar_url: req.user.avatar_url,
+      role: req.user.role,
+    },
+  };
+
+  const io = getIO();
+  if (io) {
+    io.to(`conversation_${conv.id}`).emit('new_message', payload);
+    io.to(`user_${receiverId}`).emit('conversation_updated', {
+      conversationId: conv.id,
+      lastMessagePreview: text.slice(0, 120),
+      lastMessageAt: new Date().toISOString(),
+      fromUserId: req.user.id,
+    });
+  }
+
+  notify({
+    userId: receiverId,
+    type: 'new_message',
+    title: `Message from ${req.user.full_name}`,
+    message: text.slice(0, 140),
+    link: `/messages/${conv.id}`,
+    data: { conversationId: conv.id },
+  }).catch(() => {});
+
+  res.status(201).json({ success: true, message: payload });
+});
+
+// PATCH /api/messages/:conversationId/read
+const markConversationRead = asyncHandler(async (req, res) => {
+  const conv = await Conversation.findByPk(req.params.conversationId);
+  if (!conv || !isParticipant(conv, req.user)) {
+    return res.status(403).json({ success: false, message: 'Not authorized.' });
+  }
+  await Message.update(
+    { is_read: true, read_at: new Date() },
+    { where: { conversation_id: conv.id, receiver_id: req.user.id, is_read: false } }
+  );
+  res.json({ success: true, message: 'Conversation marked as read.' });
+});
+
+module.exports = {
+  listConversations,
+  createOrGetConversation,
+  getMessages,
+  sendMessage,
+  markConversationRead,
 };

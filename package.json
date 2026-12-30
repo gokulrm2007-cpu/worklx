@@ -1,28 +1,33 @@
 {
   "name": "worklx",
-  "version": "1.0.0",
-  "description": "WORKLX – Worker Hiring & Service Marketplace (Full-Stack MERN Platform)",
+  "version": "2.0.0",
+  "description": "WORKLX – Worker Hiring & Service Marketplace (React + Express + Socket.io + MySQL/Sequelize)",
   "main": "backend/server.js",
   "scripts": {
     "install-all": "npm install --prefix backend && npm install --prefix frontend",
     "server": "npm start --prefix backend",
+    "server:dev": "npm run dev --prefix backend",
     "client": "npm run dev --prefix frontend",
-    "dev": "concurrently \"npm run server\" \"npm run client\"",
+    "dev": "concurrently \"npm run server:dev\" \"npm run client\"",
     "build": "npm run build --prefix frontend",
-    "seed": "node backend/config/seed.js",
+    "migrate": "npm run migrate --prefix backend",
+    "seed": "npm run seed --prefix backend",
+    "seed:demo": "npm run seed:demo --prefix backend",
+    "create-admin": "npm run create-admin --prefix backend",
+    "test": "npm test --prefix backend",
     "start": "node backend/server.js"
   },
   "keywords": [
     "worklx",
     "marketplace",
     "worker-hiring",
-    "service-booking",
-    "mern",
+    "mysql",
+    "sequelize",
     "react",
     "express",
-    "socketio"
+    "socketio",
+    "razorpay"
   ],
-  "author": "gokul",
   "license": "MIT",
   "devDependencies": {
     "concurrently": "^9.1.2"

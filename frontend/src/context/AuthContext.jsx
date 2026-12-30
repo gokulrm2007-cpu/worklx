@@ -1,104 +1,93 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import api from '../services/api';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import api, { getAccessToken, setTokens, clearTokens } from '../services/api';
 
 const AuthContext = createContext(null);
 
-export const AuthProvider = ({ children }) => {
+export const getRoleDashboardPath = (role) => {
+  if (role === 'admin') return '/admin/dashboard';
+  if (role === 'worker') return '/worker/dashboard';
+  return '/seeker/dashboard';
+};
+
+export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [workerProfile, setWorkerProfile] = useState(null);
-  const [token, setToken] = useState(localStorage.getItem('worklx_token') || null);
   const [loading, setLoading] = useState(true);
 
-  // Fetch current user details on mount or token change
+  const fetchMe = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) {
+      setUser(null);
+      setLoading(false);
+      return null;
+    }
+    try {
+      const { data } = await api.get('/auth/me');
+      setUser(data.user);
+      return data.user;
+    } catch {
+      clearTokens();
+      setUser(null);
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    const fetchCurrentUser = async () => {
-      if (!token) {
-        setUser(null);
-        setWorkerProfile(null);
-        setLoading(false);
-        return;
-      }
+    fetchMe();
+  }, [fetchMe]);
 
-      try {
-        const res = await api.get('/auth/me');
-        if (res.data.success) {
-          setUser(res.data.user);
-          setWorkerProfile(res.data.workerProfile || null);
-          localStorage.setItem('worklx_user', JSON.stringify(res.data.user));
-        }
-      } catch (err) {
-        console.warn('Auth token expired or invalid:', err.message);
-        logout();
-      } finally {
-        setLoading(false);
-      }
-    };
+  const login = async ({ email, password, expectedRole, remember = true }) => {
+    const { data } = await api.post('/auth/login', { email, password, expectedRole });
+    setTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken, remember });
+    setUser(data.user);
+    return data;
+  };
 
-    fetchCurrentUser();
-  }, [token]);
-
-  const login = async (email, password) => {
-    const res = await api.post('/auth/login', { email, password });
-    if (res.data.success) {
-      setToken(res.data.token);
-      setUser(res.data.user);
-      localStorage.setItem('worklx_token', res.data.token);
-      localStorage.setItem('worklx_user', JSON.stringify(res.data.user));
+  const register = async (payload, isFormData = false) => {
+    const { data } = await api.post(
+      '/auth/register',
+      payload,
+      isFormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined
+    );
+    if (data.accessToken) {
+      setTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken, remember: true });
+      setUser(data.user);
     }
-    return res.data;
+    return data;
   };
 
-  const register = async (userData) => {
-    const res = await api.post('/auth/register', userData);
-    if (res.data.success) {
-      setToken(res.data.token);
-      setUser(res.data.user);
-      localStorage.setItem('worklx_token', res.data.token);
-      localStorage.setItem('worklx_user', JSON.stringify(res.data.user));
+  const logout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // Ignore logout network errors
+    } finally {
+      clearTokens();
+      setUser(null);
     }
-    return res.data;
-  };
-
-  const logout = () => {
-    setToken(null);
-    setUser(null);
-    setWorkerProfile(null);
-    localStorage.removeItem('worklx_token');
-    localStorage.removeItem('worklx_user');
-  };
-
-  const updateProfileState = (updatedUser, updatedProfile = null) => {
-    setUser(updatedUser);
-    if (updatedProfile) setWorkerProfile(updatedProfile);
-    localStorage.setItem('worklx_user', JSON.stringify(updatedUser));
   };
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        workerProfile,
-        token,
         loading,
+        isAuthenticated: Boolean(user),
         login,
         register,
         logout,
-        updateProfileState,
-        isAuthenticated: !!token && !!user,
-        isSeeker: user?.role === 'SEEKER',
-        isWorker: user?.role === 'WORKER',
-        isAdmin: user?.role === 'ADMIN',
+        refreshUser: fetchMe,
+        setUser,
       }}
     >
       {children}
     </AuthContext.Provider>
   );
-};
+}
 
 export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
 };

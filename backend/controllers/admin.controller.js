@@ -1,224 +1,482 @@
-const { getDBStatus } = require('../config/db');
-const User = require('../models/User');
-const WorkerProfile = require('../models/WorkerProfile');
-const Booking = require('../models/Booking');
-const Payment = require('../models/Payment');
-const Category = require('../models/Category');
-const { mockStore } = require('../config/seed');
+const { Op } = require('sequelize');
+const {
+  User,
+  WorkerProfile,
+  ServiceCategory,
+  Booking,
+  Payment,
+  Review,
+  Dispute,
+  AdminSetting,
+} = require('../models');
+const { notify } = require('../services/notification.service');
+const { recalculateWorkerRating } = require('./review.controller');
+const { getPublicFileUrl } = require('../middleware/upload');
+const { slugify, sanitizeText, getPagination, asyncHandler } = require('../utils/helpers');
 
-// @desc    Get complete platform analytics and stats for Admin Dashboard
-// @route   GET /api/admin/stats
-exports.getStats = async (req, res) => {
-  try {
-    const dbStatus = getDBStatus();
+// GET /api/admin/dashboard
+const getDashboard = asyncHandler(async (_req, res) => {
+  const [
+    totalUsers,
+    totalSeekers,
+    totalWorkers,
+    verifiedWorkers,
+    pendingWorkers,
+    bookings,
+    payments,
+    categories,
+    openDisputes,
+    users,
+  ] = await Promise.all([
+    User.count(),
+    User.count({ where: { role: 'seeker' } }),
+    User.count({ where: { role: 'worker' } }),
+    WorkerProfile.count({ where: { approval_status: 'approved', is_verified: true } }),
+    WorkerProfile.count({ where: { approval_status: 'pending' } }),
+    Booking.findAll({ attributes: ['id', 'status', 'total_amount', 'created_at', 'category_id'] }),
+    Payment.findAll({ attributes: ['id', 'status', 'amount', 'platform_fee', 'payment_mode', 'created_at'] }),
+    ServiceCategory.findAll({
+      include: [{ model: WorkerProfile, as: 'workers', attributes: ['id'], required: false }],
+      order: [['sort_order', 'ASC']],
+    }),
+    Dispute.count({ where: { status: { [Op.in]: ['open', 'investigating'] } } }),
+    User.findAll({ attributes: ['role', 'created_at'] }),
+  ]);
 
-    if (dbStatus.connected) {
-      const totalUsers = await User.countDocuments();
-      const totalWorkers = await User.countDocuments({ role: 'WORKER' });
-      const totalSeekers = await User.countDocuments({ role: 'SEEKER' });
-      const totalBookings = await Booking.countDocuments();
-      const completedBookings = await Booking.countDocuments({ status: 'COMPLETED' });
-      const pendingBookings = await Booking.countDocuments({ status: 'PENDING' });
+  const paidPayments = payments.filter((p) => p.status === 'paid');
+  const gbv = paidPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
+  const revenue = paidPayments.reduce((s, p) => s + Number(p.platform_fee || 0), 0);
 
-      const payments = await Payment.find({ status: 'SUCCESS' });
-      const totalRevenue = payments.reduce((sum, p) => sum + (p.amount || 0), 0) || 12500;
-
-      // Category breakdown
-      const categories = await Category.find();
-
-      return res.json({
-        success: true,
-        stats: {
-          totalUsers,
-          totalWorkers,
-          totalSeekers,
-          totalBookings,
-          completedBookings,
-          pendingBookings,
-          totalRevenue,
-          commissionEarned: Math.round(totalRevenue * 0.15), // 15% platform commission
-        },
-        charts: {
-          userGrowth: [
-            { month: 'Apr', seekers: 12, workers: 4 },
-            { month: 'May', seekers: 19, workers: 6 },
-            { month: 'Jun', seekers: 28, workers: 10 },
-            { month: 'Jul', seekers: 45, workers: 15 },
-            { month: 'Aug', seekers: 62, workers: 22 },
-            { month: 'Sep', seekers: 85, workers: 31 },
-          ],
-          revenueTrend: [
-            { month: 'Apr', revenue: 4500 },
-            { month: 'May', revenue: 7800 },
-            { month: 'Jun', revenue: 12400 },
-            { month: 'Jul', revenue: 19800 },
-            { month: 'Aug', revenue: 28600 },
-            { month: 'Sep', revenue: 38200 },
-          ],
-          popularServices: [
-            { name: 'Electrician', bookings: 42, color: '#3b82f6' },
-            { name: 'Plumber', bookings: 31, color: '#10b981' },
-            { name: 'AC Repair', bookings: 27, color: '#f59e0b' },
-            { name: 'Painter', bookings: 19, color: '#8b5cf6' },
-            { name: 'Carpenter', bookings: 16, color: '#ec4899' },
-            { name: 'Mason', bookings: 11, color: '#6b7280' },
-          ],
-        },
-      });
-    } else {
-      const totalUsers = mockStore.users.length;
-      const totalWorkers = mockStore.users.filter((u) => u.role === 'WORKER').length;
-      const totalSeekers = mockStore.users.filter((u) => u.role === 'SEEKER').length;
-      const totalBookings = mockStore.bookings.length;
-      const completedBookings = mockStore.bookings.filter((b) => b.status === 'COMPLETED').length;
-      const pendingBookings = mockStore.bookings.filter((b) => b.status === 'PENDING').length;
-      const totalRevenue = mockStore.bookings.filter((b) => b.paymentStatus === 'PAID').reduce((sum, b) => sum + b.amount, 0) || 12500;
-
-      return res.json({
-        success: true,
-        stats: {
-          totalUsers,
-          totalWorkers,
-          totalSeekers,
-          totalBookings,
-          completedBookings,
-          pendingBookings,
-          totalRevenue,
-          commissionEarned: Math.round(totalRevenue * 0.15),
-        },
-        charts: {
-          userGrowth: [
-            { month: 'Apr', seekers: 12, workers: 4 },
-            { month: 'May', seekers: 19, workers: 6 },
-            { month: 'Jun', seekers: 28, workers: 10 },
-            { month: 'Jul', seekers: 45, workers: 15 },
-            { month: 'Aug', seekers: 62, workers: 22 },
-            { month: 'Sep', seekers: 85, workers: 31 },
-          ],
-          revenueTrend: [
-            { month: 'Apr', revenue: 4500 },
-            { month: 'May', revenue: 7800 },
-            { month: 'Jun', revenue: 12400 },
-            { month: 'Jul', revenue: 19800 },
-            { month: 'Aug', revenue: 28600 },
-            { month: 'Sep', revenue: 38200 },
-          ],
-          popularServices: [
-            { name: 'Electrician', bookings: 42, color: '#3b82f6' },
-            { name: 'Plumber', bookings: 31, color: '#10b981' },
-            { name: 'AC Repair', bookings: 27, color: '#f59e0b' },
-            { name: 'Painter', bookings: 19, color: '#8b5cf6' },
-            { name: 'Carpenter', bookings: 16, color: '#ec4899' },
-            { name: 'Mason', bookings: 11, color: '#6b7280' },
-          ],
-        },
-      });
-    }
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+  // Build last 6 months chart series
+  const months = [];
+  const now = new Date();
+  for (let i = 5; i >= 0; i -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const label = d.toLocaleString('en-US', { month: 'short' });
+    months.push({ key, label });
   }
-};
 
-// @desc    Get all users list for admin
-// @route   GET /api/admin/users
-exports.getAllUsers = async (req, res) => {
-  try {
-    const dbStatus = getDBStatus();
-    if (dbStatus.connected) {
-      const users = await User.find().select('-password').sort({ createdAt: -1 });
-      return res.json({ success: true, count: users.length, users });
-    } else {
-      const users = mockStore.users.map(({ password, ...u }) => u);
-      return res.json({ success: true, count: users.length, users });
-    }
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+  const toIsoMonth = (row) => {
+    const raw = row?.created_at || row?.createdAt || row?.dataValues?.created_at;
+    const d = raw ? new Date(raw) : new Date();
+    return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 7);
+  };
+
+  const monthlyRevenue = months.map(({ key, label }) => {
+    const mPaid = paidPayments.filter((p) => toIsoMonth(p) === key);
+    return {
+      month: label,
+      gbv: Number(mPaid.reduce((s, p) => s + Number(p.amount || 0), 0).toFixed(2)),
+      revenue: Number(mPaid.reduce((s, p) => s + Number(p.platform_fee || 0), 0).toFixed(2)),
+    };
+  });
+
+  const userGrowth = months.map(({ key, label }) => ({
+    month: label,
+    seekers: users.filter((u) => u.role === 'seeker' && toIsoMonth(u) === key).length,
+    workers: users.filter((u) => u.role === 'worker' && toIsoMonth(u) === key).length,
+  }));
+
+  const bookingStatusCounts = ['Pending', 'Accepted', 'Confirmed', 'In Progress', 'Completed', 'Cancelled', 'Rejected'].map((status) => ({
+    status,
+    count: bookings.filter((b) => b.status === status).length,
+  }));
+
+  const paymentStats = ['paid', 'pending', 'created', 'failed', 'refunded'].map((status) => ({
+    status: status.charAt(0).toUpperCase() + status.slice(1),
+    count: payments.filter((p) => p.status === status).length,
+    amount: Number(
+      payments
+        .filter((p) => p.status === status)
+        .reduce((s, p) => s + Number(p.amount || 0), 0)
+        .toFixed(2)
+    ),
+  }));
+
+  const categoryDistribution = categories
+    .map((c) => ({ name: c.name, workers: (c.workers || []).length }))
+    .filter((c) => c.workers > 0);
+
+  res.json({
+    success: true,
+    stats: {
+      totalUsers,
+      totalSeekers,
+      totalWorkers,
+      verifiedWorkers,
+      pendingWorkers,
+      totalBookings: bookings.length,
+      completedBookings: bookings.filter((b) => b.status === 'Completed').length,
+      cancelledBookings: bookings.filter((b) => b.status === 'Cancelled').length,
+      totalTransactions: payments.length,
+      grossBookingVolume: Number(gbv.toFixed(2)),
+      platformRevenue: Number(revenue.toFixed(2)),
+      openDisputes,
+    },
+    charts: {
+      monthlyRevenue,
+      bookingStatusCounts,
+      userGrowth,
+      categoryDistribution,
+      paymentStats,
+    },
+  });
+});
+
+// GET /api/admin/users
+const listUsers = asyncHandler(async (req, res) => {
+  const { page, limit, offset } = getPagination(req.query, 20);
+  const { q, role, status } = req.query;
+  const where = {};
+  if (role && role !== 'all') where.role = role;
+  if (status === 'suspended') where.is_suspended = true;
+  else if (status === 'active') where.is_suspended = false;
+  if (q) {
+    where[Op.or] = [
+      { full_name: { [Op.like]: `%${q}%` } },
+      { email: { [Op.like]: `%${q}%` } },
+      { city: { [Op.like]: `%${q}%` } },
+    ];
   }
-};
 
-// @desc    Toggle block/unblock user
-// @route   PATCH /api/admin/users/:id/block
-exports.toggleBlockUser = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const dbStatus = getDBStatus();
+  const { count, rows } = await User.findAndCountAll({
+    where,
+    include: [{ model: WorkerProfile, as: 'workerProfile', required: false, attributes: ['id', 'approval_status', 'is_verified', 'completed_jobs', 'avg_rating'] }],
+    order: [['created_at', 'DESC']],
+    limit,
+    offset,
+  });
 
-    if (dbStatus.connected) {
-      const user = await User.findById(id);
-      if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-      if (user.role === 'ADMIN') return res.status(400).json({ success: false, message: 'Cannot block administrator' });
+  res.json({
+    success: true,
+    users: rows,
+    pagination: { page, limit, total: count, pages: Math.max(1, Math.ceil(count / limit)) },
+  });
+});
 
-      user.isBlocked = !user.isBlocked;
-      await user.save();
-
-      return res.json({ success: true, message: `User ${user.isBlocked ? 'blocked' : 'unblocked'} successfully`, isBlocked: user.isBlocked });
-    } else {
-      const user = mockStore.users.find((u) => u._id === id);
-      if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-      if (user.role === 'ADMIN') return res.status(400).json({ success: false, message: 'Cannot block administrator' });
-
-      user.isBlocked = !user.isBlocked;
-      return res.json({ success: true, message: `User ${user.isBlocked ? 'blocked' : 'unblocked'} successfully`, isBlocked: user.isBlocked });
-    }
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+// PATCH /api/admin/users/:id/status (block/unblock/suspend)
+const updateUserStatus = asyncHandler(async (req, res) => {
+  const user = await User.findByPk(req.params.id);
+  if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+  if (user.id === req.user.id) {
+    return res.status(400).json({ success: false, message: 'You cannot suspend your own admin account.' });
   }
-};
 
-// @desc    Verify or unverify a worker
-// @route   PATCH /api/admin/workers/:id/verify
-exports.verifyWorker = async (req, res) => {
-  try {
-    const { id } = req.params; // worker profile ID or user ID
-    const dbStatus = getDBStatus();
-
-    if (dbStatus.connected) {
-      let wp = await WorkerProfile.findById(id);
-      if (!wp) wp = await WorkerProfile.findOne({ userId: id });
-      if (!wp) return res.status(404).json({ success: false, message: 'Worker profile not found' });
-
-      wp.isVerified = !wp.isVerified;
-      await wp.save();
-
-      return res.json({ success: true, message: `Worker verification status updated`, isVerified: wp.isVerified });
-    } else {
-      const wp = mockStore.workerProfiles.find((w) => w._id === id || w.userId === id);
-      if (!wp) return res.status(404).json({ success: false, message: 'Worker profile not found' });
-
-      wp.isVerified = !wp.isVerified;
-      return res.json({ success: true, message: `Worker verification status updated`, isVerified: wp.isVerified });
-    }
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+  const { is_suspended, is_active, reason } = req.body;
+  const updates = {};
+  if (is_suspended !== undefined) {
+    updates.is_suspended = Boolean(is_suspended);
+    updates.suspension_reason = is_suspended ? sanitizeText(reason || 'Suspended by administrator') : null;
+    if (is_suspended) updates.token_version = (user.token_version || 0) + 1;
   }
-};
-
-// @desc    Get all bookings for admin monitor
-// @route   GET /api/admin/bookings
-exports.getAllBookings = async (req, res) => {
-  try {
-    const dbStatus = getDBStatus();
-    if (dbStatus.connected) {
-      const bookings = await Booking.find()
-        .populate('seekerId', 'name email phone')
-        .populate('workerId', 'name email phone')
-        .sort({ createdAt: -1 });
-
-      return res.json({ success: true, count: bookings.length, bookings });
-    } else {
-      const bookings = mockStore.bookings.map((b) => {
-        const seeker = typeof b.seekerId === 'object' ? b.seekerId : mockStore.users.find((u) => u._id === b.seekerId);
-        const worker = typeof b.workerId === 'object' ? b.workerId : mockStore.users.find((u) => u._id === b.workerId);
-        return {
-          ...b,
-          seekerId: seeker || { name: 'Customer' },
-          workerId: worker || { name: 'Worker' },
-        };
-      });
-
-      return res.json({ success: true, count: bookings.length, bookings });
-    }
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+  if (is_active !== undefined) {
+    updates.is_active = Boolean(is_active);
+    if (!is_active) updates.token_version = (user.token_version || 0) + 1;
   }
+
+  await user.update(updates);
+  res.json({ success: true, message: 'User status updated.', user });
+});
+
+// GET /api/admin/workers
+const listWorkers = asyncHandler(async (req, res) => {
+  const { status, q } = req.query;
+  const where = {};
+  if (status && status !== 'all') where.approval_status = status;
+
+  const workers = await WorkerProfile.findAll({
+    where,
+    include: [
+      {
+        model: User,
+        as: 'user',
+        attributes: ['id', 'full_name', 'email', 'phone', 'avatar_url', 'city', 'is_suspended', 'is_email_verified', 'created_at'],
+        ...(q ? { where: { [Op.or]: [{ full_name: { [Op.like]: `%${q}%` } }, { email: { [Op.like]: `%${q}%` } }] } } : {}),
+      },
+      { model: ServiceCategory, as: 'category', attributes: ['id', 'name', 'slug'] },
+    ],
+    order: [['created_at', 'DESC']],
+  });
+
+  res.json({ success: true, workers });
+});
+
+// PATCH /api/admin/workers/:id/approve
+const approveWorker = asyncHandler(async (req, res) => {
+  const worker = await WorkerProfile.findByPk(req.params.id);
+  if (!worker) return res.status(404).json({ success: false, message: 'Worker profile not found.' });
+
+  await worker.update({
+    approval_status: 'approved',
+    is_verified: true,
+    approved_at: new Date(),
+    verification_notes: sanitizeText(req.body.notes || 'Verified by administrator'),
+  });
+
+  notify({
+    userId: worker.user_id,
+    type: 'worker_approved',
+    title: 'Profile Approved & Verified!',
+    message: 'Congratulations! Your WORKLX worker profile is now verified and visible to customers.',
+    link: '/worker/dashboard',
+    email: true,
+  }).catch(() => {});
+
+  res.json({ success: true, message: 'Worker approved and verified.', worker });
+});
+
+// PATCH /api/admin/workers/:id/reject
+const rejectWorker = asyncHandler(async (req, res) => {
+  const worker = await WorkerProfile.findByPk(req.params.id);
+  if (!worker) return res.status(404).json({ success: false, message: 'Worker profile not found.' });
+
+  const notes = sanitizeText(req.body.notes || 'Verification requirements not met');
+  await worker.update({
+    approval_status: 'rejected',
+    is_verified: false,
+    verification_notes: notes,
+  });
+
+  notify({
+    userId: worker.user_id,
+    type: 'worker_rejected',
+    title: 'Profile Verification Update',
+    message: `Your worker verification was declined: ${notes}`,
+    link: '/worker/profile',
+    email: true,
+  }).catch(() => {});
+
+  res.json({ success: true, message: 'Worker rejected.', worker });
+});
+
+// PATCH /api/admin/workers/:id/suspend
+const suspendWorker = asyncHandler(async (req, res) => {
+  const worker = await WorkerProfile.findByPk(req.params.id);
+  if (!worker) return res.status(404).json({ success: false, message: 'Worker profile not found.' });
+
+  await worker.update({
+    approval_status: 'suspended',
+    is_verified: false,
+    is_available: false,
+    verification_notes: sanitizeText(req.body.notes || 'Suspended by administrator'),
+  });
+
+  res.json({ success: true, message: 'Worker suspended.', worker });
+});
+
+// GET /api/admin/bookings
+const listAllBookings = asyncHandler(async (req, res) => {
+  const { q, status } = req.query;
+  const where = {};
+  if (status && status !== 'all') where.status = status;
+  if (q) where.booking_code = { [Op.like]: `%${q}%` };
+
+  const bookings = await Booking.findAll({
+    where,
+    include: [
+      { model: User, as: 'seeker', attributes: ['id', 'full_name', 'email', 'phone'] },
+      { model: User, as: 'workerUser', attributes: ['id', 'full_name', 'email', 'phone'] },
+      { model: ServiceCategory, as: 'category', attributes: ['id', 'name'] },
+      { model: Dispute, as: 'disputes' },
+    ],
+    order: [['created_at', 'DESC']],
+    limit: 100,
+  });
+
+  res.json({ success: true, bookings });
+});
+
+// GET /api/admin/disputes
+const listDisputes = asyncHandler(async (req, res) => {
+  const disputes = await Dispute.findAll({
+    include: [
+      { model: Booking, as: 'booking', include: [{ model: User, as: 'seeker', attributes: ['id', 'full_name'] }, { model: User, as: 'workerUser', attributes: ['id', 'full_name'] }] },
+      { model: User, as: 'raisedByUser', attributes: ['id', 'full_name', 'role'] },
+      { model: User, as: 'resolvedByUser', attributes: ['id', 'full_name'] },
+    ],
+    order: [['created_at', 'DESC']],
+  });
+  res.json({ success: true, disputes });
+});
+
+// PATCH /api/admin/disputes/:id/resolve
+const resolveDispute = asyncHandler(async (req, res) => {
+  const dispute = await Dispute.findByPk(req.params.id);
+  if (!dispute) return res.status(404).json({ success: false, message: 'Dispute not found.' });
+
+  await dispute.update({
+    status: req.body.status || 'resolved',
+    resolution_note: sanitizeText(req.body.resolution_note || ''),
+    resolved_by: req.user.id,
+    resolved_at: new Date(),
+  });
+
+  notify({
+    userId: dispute.raised_by,
+    type: 'dispute_resolved',
+    title: 'Dispute Updated',
+    message: `Your dispute status is now "${dispute.status}". ${dispute.resolution_note || ''}`,
+    link: `/bookings/${dispute.booking_id}`,
+  }).catch(() => {});
+
+  res.json({ success: true, message: 'Dispute updated.', dispute });
+});
+
+// GET /api/admin/payments
+const listAllPayments = asyncHandler(async (req, res) => {
+  const payments = await Payment.findAll({
+    include: [
+      { model: Booking, as: 'booking', attributes: ['id', 'booking_code', 'service_title', 'status'] },
+      { model: User, as: 'seeker', attributes: ['id', 'full_name', 'email'] },
+      { model: User, as: 'workerUser', attributes: ['id', 'full_name', 'email'] },
+    ],
+    order: [['created_at', 'DESC']],
+    limit: 150,
+  });
+
+  const paid = payments.filter((p) => p.status === 'paid');
+  res.json({
+    success: true,
+    summary: {
+      totalVolume: Number(paid.reduce((s, p) => s + Number(p.amount), 0).toFixed(2)),
+      platformRevenue: Number(paid.reduce((s, p) => s + Number(p.platform_fee), 0).toFixed(2)),
+      refundedTotal: Number(
+        payments.filter((p) => p.status === 'refunded').reduce((s, p) => s + Number(p.amount), 0).toFixed(2)
+      ),
+    },
+    payments,
+  });
+});
+
+// Categories CRUD
+const listCategories = asyncHandler(async (_req, res) => {
+  const categories = await ServiceCategory.findAll({ order: [['sort_order', 'ASC'], ['name', 'ASC']] });
+  res.json({ success: true, categories });
+});
+
+const createCategory = asyncHandler(async (req, res) => {
+  const name = sanitizeText(req.body.name);
+  const slug = slugify(req.body.slug || name);
+  const icon = req.file ? getPublicFileUrl(req, req.file.filename) : sanitizeText(req.body.icon || 'Wrench');
+  const category = await ServiceCategory.create({
+    name,
+    slug,
+    description: sanitizeText(req.body.description || ''),
+    icon,
+    base_rate: Math.max(50, Number(req.body.base_rate || 350)),
+    is_active: req.body.is_active !== false,
+    sort_order: Number(req.body.sort_order || 99),
+  });
+  res.status(201).json({ success: true, message: 'Category created.', category });
+});
+
+const updateCategory = asyncHandler(async (req, res) => {
+  const category = await ServiceCategory.findByPk(req.params.id);
+  if (!category) return res.status(404).json({ success: false, message: 'Category not found.' });
+  await category.update({
+    name: req.body.name !== undefined ? sanitizeText(req.body.name) : category.name,
+    slug: req.body.name !== undefined ? slugify(req.body.name) : category.slug,
+    description: req.body.description !== undefined ? sanitizeText(req.body.description) : category.description,
+    icon: req.file ? getPublicFileUrl(req, req.file.filename) : req.body.icon !== undefined ? sanitizeText(req.body.icon) : category.icon,
+    base_rate: req.body.base_rate !== undefined ? Math.max(50, Number(req.body.base_rate)) : category.base_rate,
+    is_active: req.body.is_active !== undefined ? Boolean(req.body.is_active) : category.is_active,
+  });
+  res.json({ success: true, message: 'Category updated.', category });
+});
+
+const deleteCategory = asyncHandler(async (req, res) => {
+  const inUse = await WorkerProfile.count({ where: { category_id: req.params.id } });
+  if (inUse > 0) {
+    return res.status(400).json({
+      success: false,
+      message: `Cannot delete category used by ${inUse} worker(s). Deactivate it instead.`,
+    });
+  }
+  const deleted = await ServiceCategory.destroy({ where: { id: req.params.id } });
+  if (!deleted) return res.status(404).json({ success: false, message: 'Category not found.' });
+  res.json({ success: true, message: 'Category deleted.' });
+});
+
+// Reviews Moderation
+const listAllReviews = asyncHandler(async (_req, res) => {
+  const reviews = await Review.findAll({
+    include: [
+      { model: User, as: 'seeker', attributes: ['id', 'full_name', 'email'] },
+      { model: User, as: 'workerUser', attributes: ['id', 'full_name', 'email'] },
+      { model: Booking, as: 'booking', attributes: ['id', 'booking_code', 'service_title'] },
+    ],
+    order: [['created_at', 'DESC']],
+  });
+  res.json({ success: true, reviews });
+});
+
+const moderateReview = asyncHandler(async (req, res) => {
+  const review = await Review.findByPk(req.params.id);
+  if (!review) return res.status(404).json({ success: false, message: 'Review not found.' });
+  await review.update({
+    is_hidden: req.body.is_hidden !== undefined ? Boolean(req.body.is_hidden) : review.is_hidden,
+    is_flagged: req.body.is_flagged !== undefined ? Boolean(req.body.is_flagged) : review.is_flagged,
+    admin_note: req.body.admin_note !== undefined ? sanitizeText(req.body.admin_note) : review.admin_note,
+  });
+  await recalculateWorkerRating(review.worker_profile_id);
+  res.json({ success: true, message: 'Review updated.', review });
+});
+
+const deleteReview = asyncHandler(async (req, res) => {
+  const review = await Review.findByPk(req.params.id);
+  if (!review) return res.status(404).json({ success: false, message: 'Review not found.' });
+  const wpId = review.worker_profile_id;
+  await review.destroy();
+  await recalculateWorkerRating(wpId);
+  res.json({ success: true, message: 'Review removed.' });
+});
+
+// Admin Settings
+const getSettings = asyncHandler(async (_req, res) => {
+  const rows = await AdminSetting.findAll({ order: [['group_name', 'ASC'], ['setting_key', 'ASC']] });
+  res.json({ success: true, settings: rows });
+});
+
+const updateSettings = asyncHandler(async (req, res) => {
+  const entries = req.body.settings || req.body;
+  const pairs = Array.isArray(entries)
+    ? entries.map((e) => [e.setting_key, e.setting_value])
+    : Object.entries(entries);
+
+  for (const [key, val] of pairs) {
+    if (!key) continue;
+    const [setting, created] = await AdminSetting.findOrCreate({
+      where: { setting_key: String(key) },
+      defaults: { setting_value: String(val), group_name: 'platform', updated_by: req.user.id },
+    });
+    if (!created) {
+      await setting.update({ setting_value: String(val), updated_by: req.user.id });
+    }
+  }
+  const rows = await AdminSetting.findAll({ order: [['group_name', 'ASC'], ['setting_key', 'ASC']] });
+  res.json({ success: true, message: 'Settings saved.', settings: rows });
+});
+
+module.exports = {
+  getDashboard,
+  listUsers,
+  updateUserStatus,
+  listWorkers,
+  approveWorker,
+  rejectWorker,
+  suspendWorker,
+  listAllBookings,
+  listDisputes,
+  resolveDispute,
+  listAllPayments,
+  listCategories,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+  listAllReviews,
+  moderateReview,
+  deleteReview,
+  getSettings,
+  updateSettings,
 };

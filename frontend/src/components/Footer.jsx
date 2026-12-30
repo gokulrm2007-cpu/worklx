@@ -1,123 +1,62 @@
-import React from 'react';
 import { Link } from 'react-router-dom';
-import { Wrench, Shield, CheckCircle2, Phone, Mail, MapPin, Heart } from 'lucide-react';
+import { Mail, Phone, MapPin, ShieldCheck } from 'lucide-react';
+import BrandLogo from './BrandLogo';
 
 export default function Footer() {
   return (
-    <footer className="bg-slate-900 text-slate-300 pt-16 pb-12 border-t border-slate-800">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10 mb-12">
-          {/* Col 1: Brand & Tagline */}
-          <div className="space-y-4">
-            <Link to="/" className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
-                <Wrench className="w-5 h-5" />
-              </div>
-              <span className="text-2xl font-black tracking-tight text-white">
-                WORK<span className="text-blue-500">LX</span>
-              </span>
-            </Link>
-            <p className="text-sm text-slate-400 leading-relaxed">
-              India's premier worker hiring marketplace. Find, compare, book, and hire trusted skilled technicians for all home &amp; commercial needs.
+    <footer className="border-t border-slate-800 bg-slate-950 text-slate-300">
+      <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
+        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <BrandLogo dark />
+            <p className="mt-3 text-sm leading-relaxed text-slate-400">
+              Hire Trusted Skilled Workers. WORKLX connects households and businesses with
+              admin-verified electricians, plumbers, technicians, and everyday pros.
             </p>
-            <div className="flex items-center gap-2 text-xs text-blue-400 font-semibold uppercase tracking-wider">
-              <Shield className="w-4 h-4 text-emerald-400" />
-              100% Background Verified Workers
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-slate-900 px-3 py-1.5 text-xs font-medium text-emerald-400 ring-1 ring-emerald-500/30">
+              <ShieldCheck className="h-3.5 w-3.5" /> Verified Professionals Marketplace
             </div>
           </div>
 
-          {/* Col 2: Services */}
           <div>
-            <h4 className="text-white font-bold text-base mb-4 tracking-wide">Popular Services</h4>
-            <ul className="space-y-2.5 text-sm">
-              <li>
-                <Link to="/search?category=Electrician" className="hover:text-blue-400 transition-colors">
-                  Electrician &amp; Wiring
-                </Link>
-              </li>
-              <li>
-                <Link to="/search?category=Plumber" className="hover:text-blue-400 transition-colors">
-                  Plumbing &amp; Leakage
-                </Link>
-              </li>
-              <li>
-                <Link to="/search?category=AC Repair" className="hover:text-blue-400 transition-colors">
-                  AC Servicing &amp; Repair
-                </Link>
-              </li>
-              <li>
-                <Link to="/search?category=Painter" className="hover:text-blue-400 transition-colors">
-                  House Painting &amp; Textures
-                </Link>
-              </li>
-              <li>
-                <Link to="/search?category=Carpenter" className="hover:text-blue-400 transition-colors">
-                  Carpentry &amp; Furniture
-                </Link>
-              </li>
-              <li>
-                <Link to="/search?category=Mason" className="hover:text-blue-400 transition-colors">
-                  Masonry &amp; Tiling
-                </Link>
-              </li>
+            <h4 className="text-sm font-semibold uppercase tracking-wider text-white">Marketplace</h4>
+            <ul className="mt-4 space-y-2.5 text-sm text-slate-400">
+              <li><Link to="/workers" className="hover:text-white">Find Workers</Link></li>
+              <li><a href="/home#services" className="hover:text-white">Popular Services</a></li>
+              <li><a href="/home#how-it-works" className="hover:text-white">How It Works</a></li>
+              <li><Link to="/register/worker" className="hover:text-white">Become a Worker</Link></li>
             </ul>
           </div>
 
-          {/* Col 3: Quick Links */}
           <div>
-            <h4 className="text-white font-bold text-base mb-4 tracking-wide">Quick Navigation</h4>
-            <ul className="space-y-2.5 text-sm">
-              <li>
-                <Link to="/search" className="hover:text-blue-400 transition-colors">
-                  Find Workers
-                </Link>
-              </li>
-              <li>
-                <Link to="/role-selection" className="hover:text-blue-400 transition-colors">
-                  Join as a Service Partner
-                </Link>
-              </li>
-              <li>
-                <Link to="/bookings" className="hover:text-blue-400 transition-colors">
-                  Track Bookings
-                </Link>
-              </li>
-              <li>
-                <Link to="/login" className="hover:text-blue-400 transition-colors">
-                  Customer &amp; Worker Login
-                </Link>
-              </li>
+            <h4 className="text-sm font-semibold uppercase tracking-wider text-white">Account Access</h4>
+            <ul className="mt-4 space-y-2.5 text-sm text-slate-400">
+              <li><Link to="/login/seeker" className="hover:text-white">Seeker Login</Link></li>
+              <li><Link to="/login/worker" className="hover:text-white">Worker Login</Link></li>
+              <li><Link to="/login/admin" className="hover:text-white">Admin Portal</Link></li>
+              <li><Link to="/forgot-password" className="hover:text-white">Forgot Password</Link></li>
             </ul>
           </div>
 
-          {/* Col 4: Contact & Coverage */}
           <div>
-            <h4 className="text-white font-bold text-base mb-4 tracking-wide">Support &amp; Location</h4>
-            <ul className="space-y-3 text-sm text-slate-400">
+            <h4 className="text-sm font-semibold uppercase tracking-wider text-white">Contact</h4>
+            <ul className="mt-4 space-y-3 text-sm text-slate-400">
               <li className="flex items-center gap-2.5">
-                <MapPin className="w-4 h-4 text-blue-400 shrink-0" />
-                <span>Salem, Coimbatore, Chennai &amp; Tamil Nadu</span>
+                <Mail className="h-4 w-4 text-blue-400" /> support@worklx.com
               </li>
               <li className="flex items-center gap-2.5">
-                <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>+91 98401 12233 / 1800-WORKLX</span>
+                <Phone className="h-4 w-4 text-blue-400" /> +91 80 4123 9900
               </li>
-              <li className="flex items-center gap-2.5">
-                <Mail className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>support@worklx.com</span>
+              <li className="flex items-start gap-2.5">
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-blue-400" /> Indiranagar, Bengaluru, India
               </li>
             </ul>
           </div>
         </div>
 
-        {/* Bottom Bar */}
-        <div className="pt-8 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <p>© {new Date().getFullYear()} WORKLX Marketplace Inc. All rights reserved.</p>
-          <div className="flex items-center gap-6">
-            <span>Privacy Policy</span>
-            <span>Terms of Service</span>
-            <span>Security Guarantee</span>
-          </div>
+        <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-slate-800 pt-6 text-xs text-slate-500 sm:flex-row">
+          <p>© {new Date().getFullYear()} WORKLX Marketplace. All rights reserved.</p>
+          <p>Built with React, Express, Socket.io & MySQL</p>
         </div>
       </div>
     </footer>

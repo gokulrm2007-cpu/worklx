@@ -1,71 +1,119 @@
-const mongoose = require('mongoose');
+const { DataTypes } = require('sequelize');
+const { sequelize } = require('../config/database');
 
-const WorkerProfileSchema = new mongoose.Schema(
+const WorkerProfile = sequelize.define(
+  'WorkerProfile',
   {
-    userId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
-      required: true,
+    id: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      autoIncrement: true,
+      primaryKey: true,
+    },
+    user_id: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
+      unique: true,
+    },
+    category_id: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
+    },
+    headline: {
+      type: DataTypes.STRING(160),
+      allowNull: true,
+    },
+    bio: {
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
     skills: {
-      type: [String],
-      required: true,
-      default: ['Electrician'],
+      type: DataTypes.JSON,
+      allowNull: false,
+      defaultValue: [],
     },
-    experience: {
-      type: Number, // in years
-      default: 5,
+    experience_years: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
+      defaultValue: 0,
     },
-    description: {
-      type: String,
-      default: 'Experienced professional providing high-quality repair and installation services.',
+    hourly_rate: {
+      type: DataTypes.DECIMAL(10, 2),
+      allowNull: false,
+      defaultValue: 400.0,
+      validate: { min: 50 },
     },
-    price: {
-      type: Number, // per visit or service base fee in INR
-      required: true,
-      default: 500,
+    city: {
+      type: DataTypes.STRING(100),
+      allowNull: false,
     },
-    location: {
-      type: String,
-      default: 'Salem, Tamil Nadu',
+    address: {
+      type: DataTypes.STRING(500),
+      allowNull: false,
     },
-    coordinates: {
-      lat: { type: Number, default: 11.6643 },
-      lng: { type: Number, default: 78.1460 },
+    latitude: {
+      type: DataTypes.DECIMAL(10, 7),
+      allowNull: true,
     },
-    availability: {
-      type: String,
-      enum: ['AVAILABLE', 'BUSY', 'OFFLINE'],
-      default: 'AVAILABLE',
+    longitude: {
+      type: DataTypes.DECIMAL(10, 7),
+      allowNull: true,
     },
-    profileImage: {
-      type: String,
-      default: 'https://images.unsplash.com/photo-1540569014015-19a7be504e3a?auto=format&fit=crop&w=400&q=80',
+    is_available: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
     },
-    previousWorkImages: {
-      type: [String],
-      default: [
-        'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=600&q=80',
-        'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=600&q=80',
-        'https://images.unsplash.com/photo-1581244277943-fe4a9c777189?auto=format&fit=crop&w=600&q=80',
-      ],
+    approval_status: {
+      type: DataTypes.ENUM('pending', 'approved', 'rejected', 'suspended'),
+      allowNull: false,
+      defaultValue: 'pending',
     },
-    isVerified: {
-      type: Boolean,
-      default: true,
+    is_verified: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
     },
-    rating: {
-      type: Number,
-      default: 4.9,
+    verification_notes: {
+      type: DataTypes.TEXT,
+      allowNull: true,
     },
-    reviewCount: {
-      type: Number,
-      default: 12,
+    approved_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    avg_rating: {
+      type: DataTypes.DECIMAL(3, 2),
+      allowNull: false,
+      defaultValue: 0.0,
+    },
+    total_reviews: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
+      defaultValue: 0,
+    },
+    completed_jobs: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
+      defaultValue: 0,
+    },
+    total_earnings: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: false,
+      defaultValue: 0.0,
     },
   },
   {
-    timestamps: true,
+    tableName: 'worker_profiles',
+    underscored: true,
+    indexes: [
+      { unique: true, fields: ['user_id'] },
+      { fields: ['category_id'] },
+      { fields: ['city'] },
+      { fields: ['approval_status', 'is_available'] },
+      { fields: ['hourly_rate'] },
+      { fields: ['avg_rating'] },
+    ],
   }
 );
 
-module.exports = mongoose.model('WorkerProfile', WorkerProfileSchema);
+module.exports = WorkerProfile;

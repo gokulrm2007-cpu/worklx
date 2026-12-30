@@ -1,35 +1,53 @@
-const mongoose = require('mongoose');
+const { DataTypes } = require('sequelize');
+const { sequelize } = require('../config/database');
 
-const MessageSchema = new mongoose.Schema(
+const Message = sequelize.define(
+  'Message',
   {
-    senderId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
-      required: true,
+    id: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      autoIncrement: true,
+      primaryKey: true,
     },
-    receiverId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
-      required: true,
+    conversation_id: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
     },
-    bookingId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Booking',
-      required: false,
+    sender_id: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
     },
-    message: {
-      type: String,
-      required: true,
-      trim: true,
+    receiver_id: {
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: false,
     },
-    read: {
-      type: Boolean,
-      default: false,
+    body: {
+      type: DataTypes.TEXT,
+      allowNull: false,
+    },
+    message_type: {
+      type: DataTypes.ENUM('text', 'quick_reply', 'system'),
+      allowNull: false,
+      defaultValue: 'text',
+    },
+    is_read: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    read_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
     },
   },
   {
-    timestamps: true,
+    tableName: 'messages',
+    underscored: true,
+    indexes: [
+      { fields: ['conversation_id', 'created_at'] },
+      { fields: ['receiver_id', 'is_read'] },
+    ],
   }
 );
 
-module.exports = mongoose.model('Message', MessageSchema);
+module.exports = Message;
